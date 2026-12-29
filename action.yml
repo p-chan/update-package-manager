@@ -1,0 +1,78 @@
+name: Update Package Manager
+description: Update the packageManager field in package.json to the latest npm, pnpm, Yarn or Bun release, with vulnerability awareness and an optional release cooldown.
+author: P-Chan
+
+branding:
+  icon: arrow-up-circle
+  color: blue
+
+inputs:
+  path:
+    description: Path to the `package.json` file.
+    required: false
+    default: package.json
+  update-types:
+    description: >-
+      The types of update to apply, separated by commas: `major`, `minor` and `patch`.
+      The newest release of these types is used, and newer releases of other types are skipped.
+      Set `minor, patch` to stay on the current major version.
+    required: false
+    default: major, minor, patch
+  cooldown:
+    description: >-
+      Days after its release date (UTC) before a release is used, from 0 to 9999.
+      The first release that fixes a known vulnerability of the current version is used without waiting.
+    required: false
+    default: "0"
+  pull-request-branch:
+    description: >-
+      The branch of the pull request, the same as the one passed to the action that creates it.
+      When set, a version whose pull request on this branch was closed without merging is skipped.
+    required: false
+    default: ""
+  token:
+    description: The token to read the GitHub Advisory Database, and the pull requests on `pull-request-branch`.
+    required: false
+    default: ${{ github.token }}
+
+outputs:
+  updated:
+    description: Whether the file was updated (`true` or `false`).
+    value: ${{ steps.update.outputs.updated }}
+  package-manager:
+    description: The name of the package manager (`npm`, `pnpm`, `yarn` or `bun`).
+    value: ${{ steps.update.outputs.package-manager }}
+  current-version:
+    description: The version before the update, without a hash.
+    value: ${{ steps.update.outputs.current-version }}
+  new-version:
+    description: The version after the update, without a hash. The same as `current-version` when not updated.
+    value: ${{ steps.update.outputs.new-version }}
+  update-type:
+    description: The part of the version that changed (`major`, `minor` or `patch`). Empty when not updated.
+    value: ${{ steps.update.outputs.update-type }}
+  security:
+    description: Whether the update fixes a known vulnerability (`true` or `false`).
+    value: ${{ steps.update.outputs.security }}
+  cves:
+    description: A JSON array of the vulnerabilities the update fixes, each with `ids`, `severity`, `description` and `url`.
+    value: ${{ steps.update.outputs.cves }}
+  title:
+    description: A pull request title for the update. Empty when not updated.
+    value: ${{ steps.update.outputs.title }}
+  body:
+    description: A pull request body in Markdown for the update. Empty when not updated.
+    value: ${{ steps.update.outputs.body }}
+
+runs:
+  using: composite
+  steps:
+    - id: update
+      shell: bash
+      run: bash "$GITHUB_ACTION_PATH/src/main.sh"
+      env:
+        INPUT_PATH: ${{ inputs.path }}
+        INPUT_UPDATE_TYPES: ${{ inputs.update-types }}
+        INPUT_COOLDOWN: ${{ inputs.cooldown }}
+        INPUT_PULL_REQUEST_BRANCH: ${{ inputs.pull-request-branch }}
+        INPUT_TOKEN: ${{ inputs.token }}

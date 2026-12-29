@@ -1,0 +1,119 @@
+name: Test
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  schedule:
+    # Catch changes in the upstream data formats.
+    - cron: "0 0 * * 1"
+
+permissions:
+  contents: read
+
+jobs:
+  shellcheck:
+    runs-on: ubuntu-slim
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: shellcheck src/main.sh
+
+  bats:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: bats-core/bats-action@3566550e0f594451ac0f58fcbfdeca93aa29a45e # 4.1.0
+        with:
+          bats-version: 1.14.0
+          support-install: false
+          assert-install: false
+          detik-install: false
+          file-install: false
+      - run: bats test
+
+  e2e:
+    # The names are used in the required status checks in the ruleset of main.
+    name: e2e (${{ matrix.name }} ${{ matrix.version }})
+    runs-on: ubuntu-slim
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: npm, version: 6.13.0, hash: +sha1.abc123, security: "true" }
+          - { name: pnpm, version: 11.9.0, hash: +sha512.abc123, security: "true" }
+          - { name: yarn, version: 1.22.0, hash: +sha1.abc123, security: "true" }
+          - { name: yarn, version: 4.0.0, hash: +sha224.abc123, security: "" }
+          - { name: bun, version: 1.3.0, hash: "", security: "true" }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - env:
+          VALUE: ${{ matrix.name }}@${{ matrix.version }}${{ matrix.hash }}
+        shell: bash
+        run: jq -n '{packageManager:env.VALUE}' > "$RUNNER_TEMP/package.json"
+      - id: update
+        uses: ./
+        with:
+          path: ${{ runner.temp }}/package.json
+          update-types: minor, patch
+      - env:
+          NAME: ${{ matrix.name }}
+          VERSION: ${{ matrix.version }}
+          HASH: ${{ matrix.hash }}
+          EXPECTED_SECURITY: ${{ matrix.security }}
+          UPDATED: ${{ steps.update.outputs.updated }}
+          NEW_VERSION: ${{ steps.update.outputs.new-version }}
+          SECURITY: ${{ steps.update.outputs.security }}
+          TITLE: ${{ steps.update.outputs.title }}
+          BODY: ${{ steps.update.outputs.body }}
+        shell: bash
+        run: |
+          set -x
+          [[ $UPDATED == true ]]
+          [[ ${NEW_VERSION%%.*} == "${VERSION%%.*}" ]]
+          value=$(jq -r .packageManager "$RUNNER_TEMP/package.json")
+          if [[ -n $HASH ]]; then
+            [[ $value =~ ^"$NAME@$NEW_VERSION"\+sha512\.[0-9a-f]{128}$ ]]
+          else
+            [[ $value == "$NAME@$NEW_VERSION" ]]
+          fi
+          # Not checked for a version without vulnerabilities, because one may be found later.
+          [[ -z $EXPECTED_SECURITY || $SECURITY == "$EXPECTED_SECURITY" ]]
+          [[ $TITLE == *"bump $NAME from $VERSION to $NEW_VERSION" ]]
+          [[ $BODY == *"## Releases"* ]]
+
+  corepack:
+    name: corepack (${{ matrix.package-manager }})
+    # The hash must be the one that Corepack checks.
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        package-manager: [npm@10.0.0, pnpm@10.0.0, yarn@1.22.0, yarn@4.0.0]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - env:
+          VALUE: ${{ matrix.package-manager }}+sha1.abc123
+        shell: bash
+        run: |
+          mkdir "$RUNNER_TEMP/app"
+          jq -n '{packageManager:env.VALUE}' > "$RUNNER_TEMP/app/package.json"
+      - id: update
+        uses: ./
+        with:
+          path: ${{ runner.temp }}/app/package.json
+          update-types: minor, patch
+      - env:
+          NAME: ${{ steps.update.outputs.package-manager }}
+          NEW_VERSION: ${{ steps.update.outputs.new-version }}
+        shell: bash
+        run: |
+          cd "$RUNNER_TEMP/app"
+          [[ $(npx --yes corepack@0.37.0 "$NAME" --version) == "$NEW_VERSION" ]]
